@@ -1,54 +1,33 @@
 package com.geg.store
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.InputType
-import android.graphics.BitmapFactory
-import android.graphics.Outline
-import android.graphics.Typeface
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.view.Gravity
-import android.view.ViewOutlineProvider
-import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.ProgressBar
-import android.view.Menu
-import android.graphics.BitmapFactory
-import android.graphics.Outline
-import android.graphics.Typeface
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
-import android.view.Gravity
-import android.view.ViewOutlineProvider
-import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.ProgressBar
-import android.view.MenuItem
 import android.view.View
-import android.view.ViewGroup
-import android.widget.BaseAdapter
-import android.widget.Button
-import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.UnknownHostException
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /** Um app listado em apps.json. */
@@ -57,69 +36,106 @@ data class AppEntry(val name: String, val repo: String, val pkg: String = "", va
 /** Última release do GitHub que contém um .apk. */
 data class Release(val tag: String, val publicUrl: String, val apiUrl: String, val size: Long)
 
+/** Falha HTTP com o código, para a mensagem dizer o que fazer. */
+class HttpErro(val codigo: Int) : RuntimeException("HTTP $codigo")
+
 class MainActivity : Activity() {
 
     companion object {
         // Lista de apps buscada daqui (editar apps.json no GitHub não exige recompilar a loja).
         val OWNERS = listOf("geg-labs", "gabrielescorelguerra")
+        const val SEM_APK = "Nenhuma release com APK"
         const val APPS_URL = "https://raw.githubusercontent.com/geg-labs/geg-store/main/apps.json"
     }
 
-    private val ui = Handler(Looper.getMainLooper())
+    private val ui by lazy { Ui(this) }
+    private val main = Handler(Looper.getMainLooper())
     private val pool = Executors.newFixedThreadPool(4)
     private val apps = mutableListOf<AppEntry>()
-    private val releases = mutableMapOf<String, Release?>()   // chave = package
-    private val errors = mutableMapOf<String, String>()
+    private val releases = mutableMapOf<String, Release?>()   // chave = repo; ausente = ainda buscando
+    private val errors = mutableMapOf<String, String>()       // falha ao buscar a release
+    private val downloadErrors = mutableMapOf<String, String>() // falha no último download
     private val icons = mutableMapOf<String, Drawable>()      // ícones baixados do repo
     private val iconTried = mutableSetOf<String>()
-    private val progress = mutableMapOf<String, Int>()        // -1 = indeterminado
-    private lateinit var adapter: Adapter
+    private val progress = mutableMapOf<String, Long>()       // bytes baixados; -1 = preparando
+    private val cancelados = mutableSetOf<String>()
+    private var carregandoLista = true
+    private var buscandoTudo = true                            // primeira busca após reload: esqueleto inteiro
     private val prefs by lazy { getSharedPreferences("store", MODE_PRIVATE) }
     private val token get() = prefs.getString("token", "").orEmpty()
 
+    private lateinit var conteudo: LinearLayout
+    /** Views da linha em download, para atualizar o progresso sem refazer a tela (mantém o foco do TalkBack). */
+    private val linhas = mutableMapOf<String, Pair<TextView, ProgressoOnda>>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "GEG Store"
-        adapter = Adapter()
-        val dp = resources.displayMetrics.density
-        setContentView(ListView(this).also {
-            it.adapter = adapter; it.divider = null; it.selector = android.graphics.drawable.ColorDrawable(0)
-            it.clipToPadding = false; it.setPadding(0, (8 * dp).toInt(), 0, (24 * dp).toInt())
+        val margem = ui.dimen(R.dimen.geg_margem)
+        conteudo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(margem, 0, margem, ui.px(24)) }
+        val pagina = Coluna(this, ui.px(600)).apply {
+            addView(cabecalho())
+            addView(conteudo)
+        }
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            addView(FrameLayout(this@MainActivity).apply {
+                addView(pagina, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER_HORIZONTAL))
+            })
         })
+        render()
         reload()
     }
 
     override fun onResume() {
         super.onResume()
-        if (apps.isNotEmpty()) adapter.notifyDataSetChanged() // reavalia o que foi instalado
+        if (apps.isNotEmpty()) render() // reavalia o que foi instalado
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "Atualizar lista")
-        menu.add(0, 3, 1, "Escolher apps")
-        menu.add(0, 2, 2, "Token do GitHub (repos privados)")
-        return true
+    override fun onDestroy() {
+        super.onDestroy()
+        pool.shutdownNow()
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) { 1 -> reload(); 2 -> askToken(); 3 -> pickApps() }
-        return true
+    // ---------- cabeçalho ----------
+
+    /** Cabeçalho neutro: logo com o gradiente da casa, título grande e ⋮; a cobrinha fica no canto, em `primaria`. */
+    private fun cabecalho(): View {
+        val margem = ui.dimen(R.dimen.geg_margem)
+        return LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = Cobrinha(ui.cor(R.color.geg_primaria), PosicaoCobrinha.CANTO)
+            setPadding(margem, ui.px(20), ui.px(4), ui.px(4))
+            addView(ui.iconeApp(ui.px(40), ui.px(12).toFloat(), null, glifo = Icones.FLASK), lp(ui.px(40), ui.px(40)))
+            addView(TextView(this@MainActivity).apply {
+                text = "GEG Store"
+                ui.estilo(this, ui.extra, R.dimen.loja_texto_titulo_grande, R.color.geg_texto)
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                marcarTitulo()
+            }, lp(0, WRAP, 1f) { marginStart = ui.px(12) })
+            addView(ui.botaoIcone(Icones.MAIS_OPCOES, "Mais opções", traco = 3f) { abrirMenu(it) })
+        }
     }
+
+    private fun abrirMenu(ancora: View) = ui.menu(ancora, listOf(
+        ItemMenu(Icones.REFRESH, "Buscar atualizações") { reload() },
+        ItemMenu(Icones.PLUS, "Escolher apps") { pickApps() },
+        ItemMenu(Icones.LOCK, "Token do GitHub") { askToken() },
+    ))
 
     private fun askToken() {
-        val input = EditText(this).apply {
-            setText(token); hint = "github_pat_..."
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Token do GitHub")
-            .setMessage("Opcional. Só para repositórios privados (leitura de Contents).")
-            .setView(input)
-            .setPositiveButton("Salvar") { _, _ ->
-                prefs.edit().putString("token", input.text.toString().trim()).apply(); reload()
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        val (campo, edit) = ui.campo("Token", token, "github_pat_…", senha = true)
+        ui.dialogo(
+            "Token do GitHub",
+            "Opcional. Só para repositórios privados (leitura de Contents).",
+            campo,
+            listOf(
+                AcaoDialogo("Cancelar", false) {},
+                AcaoDialogo("Salvar", true) {
+                    prefs.edit().putString("token", edit.text.toString().trim()).apply(); reload()
+                },
+            ),
+        ).show()
     }
 
     private fun pickApps() {
@@ -138,32 +154,48 @@ class MainActivity : Activity() {
                         if (arr.length() < 100) break
                     }
                 }
-                val repos = names.filter { n -> OWNERS.any { n.startsWith("$it/") } }.sorted()
-                val fixed = apps.map { it.repo }.toSet()
+                val fixed = apps.filter { a -> prefs.getStringSet("selected", emptySet())?.contains(a.repo) != true }.map { it.repo }.toSet()
+                // os do apps.json sempre aparecem; a lista mostra só o que dá para ligar/desligar
+                val repos = names.filter { n -> OWNERS.any { n.startsWith("$it/") } && n !in fixed }.sorted()
                 val sel = prefs.getStringSet("selected", emptySet()).orEmpty().toMutableSet()
-                ui.post {
-                    val checked = BooleanArray(repos.size) { repos[it] in sel }
-                    AlertDialog.Builder(this)
-                        .setTitle("Quais apps mostrar?")
-                        .setMultiChoiceItems(repos.toTypedArray(), checked) { _, i, on ->
-                            if (on) sel.add(repos[i]) else sel.remove(repos[i])
-                        }
-                        .setPositiveButton("OK") { _, _ ->
-                            prefs.edit().putStringSet("selected", sel.filter { it !in fixed }.toSet()).apply(); reload()
-                        }
-                        .setNegativeButton("Cancelar", null)
-                        .show()
-                }
+                main.post { if (!isFinishing) mostrarEscolha(repos, sel) }
             } catch (e: Exception) {
-                ui.post { Toast.makeText(this, "Erro: ${e.message}", Toast.LENGTH_LONG).show() }
+                main.post { Toast.makeText(this, mensagemErro(e), Toast.LENGTH_LONG).show() }
             }
         }
+    }
+
+    private fun mostrarEscolha(repos: List<String>, sel: MutableSet<String>) {
+        val lista = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            if (repos.isEmpty()) addView(TextView(this@MainActivity).apply {
+                text = "Nenhum outro repositório encontrado."
+                ui.estilo(this, ui.medium, R.dimen.geg_texto_corpo, R.color.geg_texto_2)
+            })
+            for (r in repos) addView(ui.linhaCaixa(r.substringAfter('/'), r.substringBefore('/'), r in sel) { on ->
+                if (on) sel.add(r) else sel.remove(r)
+            })
+        }
+        val rolagem = RolagemLimitada(this, ui.px(360)).apply { addView(lista) }
+        ui.dialogo(
+            "Quais apps mostrar?",
+            "Os apps do apps.json aparecem sempre.",
+            rolagem,
+            listOf(
+                AcaoDialogo("Cancelar", false) {},
+                AcaoDialogo("Salvar", true) { prefs.edit().putStringSet("selected", sel.toSet()).apply(); reload() },
+            ),
+        ).show()
     }
 
     // ---------- carregamento ----------
 
     private fun reload() {
         errors.clear()
+        releases.clear()
+        carregandoLista = true
+        buscandoTudo = true
+        render()
         pool.execute {
             val list = try {
                 parseApps(httpText(APPS_URL, null))
@@ -174,7 +206,7 @@ class MainActivity : Activity() {
                 .filter { r -> list.none { it.repo == r } }.sorted()
                 .map { AppEntry(it.substringAfter('/'), it) }
             val all = list + chosen
-            ui.post { apps.clear(); apps.addAll(all); releases.clear(); adapter.notifyDataSetChanged() }
+            main.post { apps.clear(); apps.addAll(all); carregandoLista = false; render() }
             all.forEach { app -> pool.execute { fetchRelease(app) } }
         }
     }
@@ -204,15 +236,26 @@ class MainActivity : Activity() {
                 }
                 if (found != null) break
             }
-            ui.post {
+            main.post {
                 releases[app.repo] = found
+                errors.remove(app.repo)
                 loadRemoteIcon(app)
-                if (found == null) errors[app.repo] = "Nenhuma release com .apk"
-                adapter.notifyDataSetChanged()
+                if (found == null) errors[app.repo] = SEM_APK
+                render()
             }
         } catch (e: Exception) {
-            ui.post { errors[app.repo] = "Erro: ${e.message}"; adapter.notifyDataSetChanged() }
+            main.post { releases[app.repo] = null; errors[app.repo] = mensagemErro(e); render() }
         }
+    }
+
+    /** Erros no formato `O que houve · o que fazer`. */
+    private fun mensagemErro(e: Exception): String = when {
+        e is HttpErro && e.codigo == 401 -> "Token recusado · troque o token"
+        e is HttpErro && e.codigo == 403 -> "Limite do GitHub atingido · tente mais tarde"
+        e is HttpErro && e.codigo == 404 -> "Repositório não encontrado · confira o token"
+        e is UnknownHostException -> "Sem internet · tente de novo"
+        e is IOException -> "Conexão interrompida · tente de novo"
+        else -> "Falha inesperada · tente de novo"
     }
 
     // ---------- HTTP ----------
@@ -231,11 +274,11 @@ class MainActivity : Activity() {
             if (code in 300..399) {
                 u = URL(URL(u), c.getHeaderField("Location")).toString(); c.disconnect()
             } else {
-                if (code !in 200..299) throw RuntimeException("HTTP $code")
+                if (code !in 200..299) throw HttpErro(code)
                 return c
             }
         }
-        throw RuntimeException("redirects demais")
+        throw IOException("redirects demais")
     }
 
     private fun httpText(url: String, auth: String?): String =
@@ -272,11 +315,14 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }
-        progress[app.repo] = -1; adapter.notifyDataSetChanged()
+        downloadErrors.remove(app.repo)
+        cancelados.remove(app.repo)
+        progress[app.repo] = -1; render()
         pool.execute {
+            val dir = File(cacheDir, "apks").apply { mkdirs() }
+            val out = File(dir, app.repo.replace("/", "_") + ".apk")
             try {
-                val dir = File(cacheDir, "apks").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-                val out = File(dir, app.repo.replace("/", "_") + ".apk")
+                out.delete()
                 val t = token.ifEmpty { null }
                 val c = if (t != null) open(rel.apiUrl, t, "application/octet-stream") else open(rel.publicUrl, null, null)
                 val total = if (c.contentLengthLong > 0) c.contentLengthLong else rel.size
@@ -285,24 +331,30 @@ class MainActivity : Activity() {
                     out.outputStream().use { o ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
+                            if (app.repo in cancelados) throw InterruptedException()
                             val n = inp.read(buf); if (n < 0) break
                             o.write(buf, 0, n); done += n
                             val pct = if (total > 0) (done * 100 / total).toInt() else -1
-                            if (pct != last) { last = pct; ui.post { progress[app.repo] = pct; adapter.notifyDataSetChanged() } }
+                            if (pct != last) { last = pct; val d = done; main.post { progresso(app, d, total) } }
                         }
                     }
                 }
                 packageManager.getPackageArchiveInfo(out.path, 0)?.packageName?.let {
                     prefs.edit().putString("pkg_${app.repo}", it).apply()
                 }
-                ui.post { progress.remove(app.repo); adapter.notifyDataSetChanged(); install(app, rel, out) }
+                main.post { progress.remove(app.repo); render(); install(app, rel, out) }
+            } catch (e: InterruptedException) {
+                out.delete()
+                main.post { progress.remove(app.repo); cancelados.remove(app.repo); render() }
             } catch (e: Exception) {
-                ui.post {
-                    progress.remove(app.repo); adapter.notifyDataSetChanged()
-                    Toast.makeText(this, "Falha no download: ${e.message}", Toast.LENGTH_LONG).show()
-                }
+                out.delete()
+                main.post { progress.remove(app.repo); downloadErrors[app.repo] = mensagemErro(e); render() }
             }
         }
+    }
+
+    private fun cancelar(app: AppEntry) {
+        cancelados.add(app.repo)
     }
 
     private fun install(app: AppEntry, rel: Release, file: File) {
@@ -315,7 +367,12 @@ class MainActivity : Activity() {
         })
     }
 
-    /** Tenta o icon do apps.json, senão icon.png na raiz do repo (público). Falhou → letra colorida. */
+    private fun repetirBusca(app: AppEntry) {
+        errors.remove(app.repo); releases.remove(app.repo); render()
+        pool.execute { fetchRelease(app) }
+    }
+
+    /** Tenta o icon do apps.json, senão icon.png na raiz do repo (público). Falhou → ícone reserva da casa. */
     private fun loadRemoteIcon(app: AppEntry) {
         if (!iconTried.add(app.repo)) return
         pool.execute {
@@ -323,107 +380,175 @@ class MainActivity : Activity() {
             for (u in urls) {
                 try {
                     val bmp = open(u, null, null).inputStream.use { BitmapFactory.decodeStream(it) } ?: continue
-                    ui.post { icons[app.repo] = BitmapDrawable(resources, bmp); adapter.notifyDataSetChanged() }
+                    main.post { icons[app.repo] = BitmapDrawable(resources, bmp); render() }
                     return@execute
                 } catch (e: Exception) { /* tenta o próximo */ }
             }
         }
     }
 
-    // ---------- lista ----------
+    // ---------- tela ----------
 
-    private inner class Adapter : BaseAdapter() {
-        override fun getCount() = apps.size
-        override fun getItem(i: Int) = apps[i]
-        override fun getItemId(i: Int) = i.toLong()
+    private enum class Secao(val titulo: String) {
+        ATUALIZAR("Atualizações"), INSTALAR("Para instalar"), EM_DIA("Em dia"), PROBLEMA("Indisponíveis")
+    }
 
-        private val dp get() = resources.displayMetrics.density
-        private fun px(v: Int) = (v * dp).toInt()
-        private fun col(id: Int) = getColor(id)
-        private fun shape(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = radius * dp }
+    private fun secaoDe(app: AppEntry) = when {
+        errors.containsKey(app.repo) -> Secao.PROBLEMA
+        else -> when (state(app)) { "update" -> Secao.ATUALIZAR; "install" -> Secao.INSTALAR; "ok" -> Secao.EM_DIA; else -> Secao.PROBLEMA }
+    }
 
-        private fun iconView(app: AppEntry): View {
-            val size = px(52)
-            val drawable: Drawable? = try { packageManager.getApplicationIcon(pkgOf(app).ifEmpty { "-" }) }
-                catch (e: Exception) { icons[app.repo] }
-            val box = FrameLayout(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(size, size).also { it.rightMargin = px(14) }
-                outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, 13 * dp) }
+    /**
+     * Lista editorial agrupada pelo que há para fazer: Atualizações, Para instalar, Em dia, Indisponíveis.
+     * Estados da tela: carregando (esqueleto com o formato das linhas), vazio, erro geral e pronto.
+     */
+    private fun render() {
+        if (!::conteudo.isInitialized) return
+        conteudo.removeAllViews()
+        linhas.clear()
+        val pendentes = apps.filter { !releases.containsKey(it.repo) }
+        if (pendentes.isEmpty() && !carregandoLista) buscandoTudo = false
+        when {
+            carregandoLista || (buscandoTudo && pendentes.isNotEmpty()) ->
+                conteudo.addView(esqueleto(apps.size.coerceIn(3, 6)), lp { topMargin = ui.px(16) })
+            apps.isEmpty() -> conteudo.addView(
+                ui.vazio("Nenhum app na lista", "Escolha os repositórios que a loja deve acompanhar.",
+                    ui.botao("Escolher apps", Icones.PLUS, Enfase.TONAL) { pickApps() }),
+                lp { topMargin = ui.px(16) })
+            // tudo falhou pelo mesmo motivo (rede, limite, token): um alerta só, em vez de N linhas iguais
+            apps.all { errors[it.repo] != null && errors[it.repo] == errors[apps[0].repo] } && errors[apps[0].repo] != SEM_APK -> {
+                val titulo = errors[apps[0].repo].orEmpty().substringBefore(" · ")
+                conteudo.addView(ui.alertaErro(titulo, "Não deu para buscar as versões no GitHub.",
+                    ui.botao("Tentar de novo", Icones.REFRESH, Enfase.SOBRE_ERRO) { reload() }),
+                    lp { topMargin = ui.px(16) })
+            }
+            else -> {
+                val porSecao = apps.filter { releases.containsKey(it.repo) }.groupBy { secaoDe(it) }
+                for (s in Secao.values()) {
+                    val lista = porSecao[s] ?: continue
+                    conteudo.addView(ui.tituloSecao(s.titulo))
+                    val recuo = ui.dimen(R.dimen.geg_margem) + ui.dimen(R.dimen.loja_icone_app) + ui.px(14)
+                    conteudo.addView(ui.grupo(lista.map { linha(it, s) }, recuo))
                 }
-                clipToOutline = true
-            }
-            if (drawable != null) {
-                box.addView(ImageView(this@MainActivity).apply { setImageDrawable(drawable); scaleType = ImageView.ScaleType.FIT_CENTER })
-            } else {
-                val hue = ((app.name.hashCode() % 360) + 360) % 360
-                box.background = shape(android.graphics.Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.55f, 0.80f)), 13)
-                box.addView(TextView(this@MainActivity).apply {
-                    text = app.name.firstOrNull()?.uppercase() ?: "?"
-                    textSize = 22f; typeface = Typeface.DEFAULT_BOLD; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER
-                }, FrameLayout.LayoutParams(-1, -1))
-            }
-            return box
-        }
-
-        override fun getView(i: Int, convert: View?, parent: ViewGroup): View {
-            val app = apps[i]
-            val st = state(app)
-            val rel = releases[app.repo]
-            val installed = installedInfo(pkgOf(app))?.versionName
-            val pr = progress[app.repo]
-
-            val (status, statusColor) = when {
-                pr != null -> (if (pr >= 0) "Baixando… $pr%" else "Preparando…") to col(R.color.accent)
-                errors[app.repo] != null -> errors[app.repo]!! to col(R.color.err)
-                !releases.containsKey(app.repo) -> "Carregando…" to col(R.color.text2)
-                st == "install" -> "Não instalado · ${rel?.tag}" to col(R.color.text2)
-                st == "update" -> "Nova versão ${rel?.tag} (instalada: $installed)" to col(R.color.accent)
-                st == "ok" -> "Atualizado · ${rel?.tag}" to col(R.color.ok)
-                else -> "Sem release" to col(R.color.text2)
-            }
-
-            val info = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            info.addView(TextView(this@MainActivity).apply {
-                text = app.name; textSize = 16f; typeface = Typeface.DEFAULT_BOLD
-                setTextColor(col(R.color.text)); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-            })
-            info.addView(TextView(this@MainActivity).apply {
-                text = status; textSize = 13f; setTextColor(statusColor); setPadding(0, px(2), 0, 0)
-            })
-            if (pr != null) {
-                info.addView(ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
-                    isIndeterminate = pr < 0; max = 100; progress = pr.coerceAtLeast(0)
-                    progressTintList = android.content.res.ColorStateList.valueOf(col(R.color.accent))
-                    layoutParams = LinearLayout.LayoutParams(-1, px(6)).also { it.topMargin = px(8) }
-                })
-            }
-
-            val enabled = pr == null && (st == "install" || st == "update")
-            val label = when { pr != null -> "…"; st == "install" -> "Baixar"; st == "update" -> "Atualizar"; st == "ok" -> "Atualizado"; else -> "—" }
-            val button = Button(this@MainActivity).apply {
-                text = label; isAllCaps = false; textSize = 14f; typeface = Typeface.DEFAULT_BOLD
-                stateListAnimator = null; minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-                setPadding(px(18), 0, px(18), 0)
-                background = shape(if (enabled) col(R.color.accent) else col(R.color.btn_off), 20)
-                setTextColor(if (enabled) 0xFFFFFFFF.toInt() else col(R.color.btn_off_text))
-                isEnabled = enabled
-                if (enabled) setOnClickListener { download(app) }
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(40)).also { it.leftMargin = px(10) }
-            }
-
-            val card = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(px(14), px(14), px(14), px(14))
-                background = shape(col(R.color.card), 18); elevation = 2 * dp
-                addView(iconView(app)); addView(info); addView(button)
-            }
-            return FrameLayout(this@MainActivity).apply {
-                setPadding(px(16), px(6), px(16), px(6)); addView(card)
+                // nova tentativa de um app só: a linha volta quando a resposta chegar
+                if (pendentes.isNotEmpty()) conteudo.addView(esqueleto(pendentes.size), lp { topMargin = ui.px(16) })
             }
         }
+    }
+
+    private fun esqueleto(n: Int): View {
+        val icone = ui.dimen(R.dimen.loja_icone_app)
+        val linhas = (0 until n).map { i ->
+            LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ui.dimen(R.dimen.geg_margem), ui.px(14), ui.dimen(R.dimen.geg_margem), ui.px(14))
+                addView(View(this@MainActivity).apply {
+                    background = ui.forma(ui.cor(R.color.geg_esqueleto), ui.dimenF(R.dimen.loja_raio_icone_app))
+                }, lp(icone, icone) { marginEnd = ui.px(14) })
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(ui.barraEsqueleto(ui.px(if (i % 2 == 0) 120 else 96), ui.px(12)))
+                    addView(ui.barraEsqueleto(ui.px(72), ui.px(10)).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = ui.px(8) })
+                }, lp(0, WRAP, 1f))
+            }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ui.grupo(linhas, ui.dimen(R.dimen.geg_margem) + icone + ui.px(14)))
+            contentDescription = "Buscando versões"
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            ui.pulsar(this)
+        }
+    }
+
+    private fun tamanho(bytes: Long): String {
+        val mb = bytes / 1_048_576.0
+        return if (mb >= 0.1) String.format(Locale("pt", "BR"), "%.1f MB", mb) else "${maxOf(1, bytes / 1024)} KB"
+    }
+
+    /** Linha do app: ícone 52 · nome e meta · ação. A seção já diz o estado; a meta diz versão e tamanho. */
+    private fun linha(app: AppEntry, secao: Secao): View {
+        val rel = releases[app.repo]
+        val baixando = progress[app.repo]
+        val falhaDownload = downloadErrors[app.repo]
+        val instalada = installedInfo(pkgOf(app))?.versionName
+
+        val real: Drawable? = try { packageManager.getApplicationIcon(pkgOf(app).ifEmpty { "-" }) }
+            catch (e: Exception) { icons[app.repo] }
+        val icone = ui.dimen(R.dimen.loja_icone_app)
+
+        val meta = TextView(this).apply {
+            ui.estilo(this, ui.medium, R.dimen.geg_texto_meta, R.color.geg_texto_2)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        val erro = errors[app.repo] ?: falhaDownload
+        when {
+            baixando != null -> meta.text = textoProgresso(baixando, rel?.size ?: 0)
+            erro != null -> {
+                meta.text = erro
+                meta.setTextColor(ui.cor(R.color.geg_erro))
+                meta.setCompoundDrawablesRelativeWithIntrinsicBounds(Glifo(Icones.ALERTA, ui.cor(R.color.geg_erro), ui.px(14)), null, null, null)
+                meta.compoundDrawablePadding = ui.px(4)
+            }
+            rel != null -> meta.text = when (secao) {
+                Secao.ATUALIZAR -> "${instalada ?: "?"} → ${rel.tag} · ${tamanho(rel.size)}"
+                Secao.INSTALAR -> "${rel.tag} · ${tamanho(rel.size)}"
+                else -> rel.tag
+            }
+        }
+
+        val textos = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = app.name
+                ui.estilo(this, ui.bold, R.dimen.loja_texto_item, R.color.geg_texto)
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+            addView(meta, lp { topMargin = ui.px(4) })
+            if (baixando != null) {
+                val onda = ProgressoOnda(this@MainActivity, ui).apply { valor = fracao(baixando, rel?.size ?: 0) }
+                addView(onda, lp { topMargin = ui.px(6) })
+                linhas[app.repo] = meta to onda
+                meta.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+        }
+
+        val acao: View? = when {
+            baixando != null -> ui.botao("Cancelar", Icones.X, Enfase.NEUTRO) { cancelar(app) }
+            errors.containsKey(app.repo) && rel == null && errors[app.repo] != SEM_APK ->
+                ui.botao("Repetir", Icones.REFRESH, Enfase.ERRO) { repetirBusca(app) }
+            falhaDownload != null -> ui.botao("Repetir", Icones.REFRESH, Enfase.ERRO) { download(app) }
+            secao == Secao.ATUALIZAR -> ui.botao("Atualizar", Icones.UPLOAD, Enfase.PRIMARIA) { download(app) }
+            secao == Secao.INSTALAR -> ui.botao("Baixar", Icones.DOWNLOAD, Enfase.TONAL) { download(app) }
+            else -> null
+        }
+        acao?.contentDescription = acao?.let { "${(it as TextView).text} ${app.name}" }
+
+        return LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = ui.px(80)
+            setPadding(ui.dimen(R.dimen.geg_margem), ui.px(14), ui.px(if (acao != null) 12 else 16), ui.px(14))
+            addView(ui.iconeApp(icone, ui.dimenF(R.dimen.loja_raio_icone_app), real, inicial = app.name.firstOrNull()?.uppercase()),
+                lp(icone, icone) { marginEnd = ui.px(14) })
+            addView(textos, lp(0, WRAP, 1f))
+            if (acao != null) addView(acao, lp(WRAP) { marginStart = ui.px(10) })
+        }
+    }
+
+    private fun fracao(feito: Long, total: Long): Float? = if (feito < 0 || total <= 0) null else feito.toFloat() / total
+
+    private fun textoProgresso(feito: Long, total: Long): String = when {
+        feito < 0 -> "Preparando…"
+        total > 0 -> "${(feito * 100 / total).toInt()}% · ${tamanho(feito)} de ${tamanho(total)}"
+        else -> "Baixando · ${tamanho(feito)}"
+    }
+
+    /** Atualiza só a linha em download (sem refazer a lista). */
+    private fun progresso(app: AppEntry, feito: Long, total: Long) {
+        if (progress[app.repo] == null) return // cancelado ou terminou
+        progress[app.repo] = feito
+        val (meta, onda) = linhas[app.repo] ?: return render()
+        meta.text = textoProgresso(feito, total)
+        onda.valor = fracao(feito, total)
     }
 }

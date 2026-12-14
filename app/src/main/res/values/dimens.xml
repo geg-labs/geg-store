@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copiado de geg-labs/geg-design (android/geg-store). Não edite à mão: rode `geg-ds android` lá e copie de novo. -->
+<resources>
+    <dimen name="geg_raio_controle">999dp</dimen>
+    <dimen name="geg_raio_campo">14dp</dimen>
+    <dimen name="geg_raio_cartao">20dp</dimen>
+    <dimen name="geg_raio_chip">999dp</dimen>
+    <dimen name="geg_raio_etiqueta">999dp</dimen>
+    <dimen name="geg_altura_controle">40dp</dimen>
+    <dimen name="geg_margem">16dp</dimen>
+    <dimen name="geg_vao">10dp</dimen>
+    <dimen name="geg_linha">56dp</dimen>
+    <dimen name="geg_linha_tabela">40dp</dimen>
+    <dimen name="geg_alvo_toque">44dp</dimen>
+    <dimen name="geg_texto_corpo">14sp</dimen>
+    <dimen name="geg_texto_titulo">21sp</dimen>
+    <dimen name="geg_texto_meta">12.5sp</dimen>
+    <integer name="geg_mov_curta">200</integer>
+    <integer name="geg_mov_media">260</integer>
+</resources>

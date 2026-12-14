@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Escala do core (@geg-labs/core, densidade padrão) que o `geg-ds android` ainda não exporta.
+     Espelho manual até o dimens.xml gerado trazer estes valores; ver docs/DESIGN.md. -->
+<resources>
+    <dimen name="loja_texto_titulo_grande">28sp</dimen>
+    <dimen name="loja_texto_item">15sp</dimen>
+    <dimen name="loja_texto_secao">13sp</dimen>
+    <dimen name="loja_texto_botao">14sp</dimen>
+    <dimen name="loja_secao_antes">18dp</dimen>
+    <dimen name="loja_icone_app">52dp</dimen>
+    <dimen name="loja_raio_icone_app">14dp</dimen>
+    <dimen name="loja_raio_menu">16dp</dimen>
+    <dimen name="loja_raio_dialogo">28dp</dimen>
+</resources>
