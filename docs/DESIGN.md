@@ -40,7 +40,7 @@ Abaixo de um divisor:
 Cada linha tem um divisor de 1 dp em `contorno` a 70% entre ela e a próxima, para guiar o olho do rótulo ao valor.
 Valores em JetBrains Mono. Depois vem a caixa **Notas da release** (corpo da release, até 3 linhas) e os chips de ação:
 **GitHub** (abre a release), **Versões anteriores**, **Copiar link**, **Desinstalar** (em vermelho).
-Os chips seguem o padrão tonal dos botões, sem borda: neutros com fundo `neutro-tonal`; **Desinstalar** com fundo
+Desde dez/2026 as ações ficam numa **barra de ícones** (ícone 16 sobre o rótulo 12, colunas iguais, sem pílula; Desinstalar em `erro`), escolhida entre lista de ações e links em linha. Antes eram chips: neutros com fundo `neutro-tonal`; **Desinstalar** com fundo
 `erro-suave` e texto `erro`; **Copiar erro** (dentro do bloco vermelho) com fundo `superficie` e texto `erro`.
 
 ### Bloco "Último erro" (estado Erro expandido)

@@ -2288,6 +2288,27 @@ class MainActivity : Activity() {
             return c
         }
 
+        /** Ação da barra dos detalhes: ícone de 16 sobre o rótulo (12), alvo de 48+, toque arredondado. */
+        private fun barAction(label: String, glyph: Int, fg: Int, desc: String, onClick: () -> Unit): View {
+            val c = LinearLayout(this@MainActivity)
+            c.orientation = LinearLayout.VERTICAL
+            c.gravity = Gravity.CENTER
+            c.minimumHeight = px(TOQUE + 4)
+            c.setPadding(px(2), px(6), px(2), px(6))
+            c.background = RippleDrawable(android.content.res.ColorStateList.valueOf((fg and 0x00FFFFFF) or 0x1F000000), null, shape(Color.BLACK, 14))
+            c.isClickable = true
+            c.isFocusable = true
+            c.contentDescription = desc
+            c.setOnClickListener { onClick() }
+            c.addView(Glyph(this@MainActivity, glyph, fg), LinearLayout.LayoutParams(px(16), px(16)))
+            val t = text(label, 12f, fg, medium)
+            t.gravity = Gravity.CENTER
+            val tl = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            tl.topMargin = px(4)
+            c.addView(t, tl)
+            return c
+        }
+
         private fun chipRow(vararg chips: View): LinearLayout {
             val row = LinearLayout(this@MainActivity)
             row.orientation = LinearLayout.HORIZONTAL
@@ -2392,28 +2413,24 @@ class MainActivity : Activity() {
             nbl.topMargin = px(10)
             box.addView(nb, nbl)
 
-            // chips de ação
+            // barra de ações: ícone em cima do nome, colunas iguais, sem pílula (Desinstalar em `erro`)
             val page = rel?.pageUrl.orEmpty().ifEmpty { "https://github.com/${app.repo}/releases" }
-            val rowsLp = LinearLayout.LayoutParams(match, wrap)
-            rowsLp.topMargin = px(12)
-            box.addView(chipRow(
-                chip("GitHub", Glyph.EXTERNAL, col(R.color.neutro_tonal), col(R.color.texto)) { openUrl(page) },
-                chip("Versões anteriores", Glyph.HISTORY, col(R.color.neutro_tonal), col(R.color.texto)) { showOlderVersions(app) }
-            ), rowsLp)
-            val second = ArrayList<View>()
-            if (rel != null) {
-                second.add(chip("Copiar link", Glyph.COPY, col(R.color.neutro_tonal), col(R.color.texto)) {
-                    copyText("link do APK", rel.publicUrl, "Link copiado")
-                })
-            }
-            if (info != null) {
-                second.add(chip("Desinstalar", Glyph.TRASH, col(R.color.erro_suave), col(R.color.erro)) { uninstall(app) })
-            }
-            if (second.isNotEmpty()) {
-                val ul = LinearLayout.LayoutParams(match, wrap)
-                ul.topMargin = px(8)
-                box.addView(chipRow(*second.toTypedArray()), ul)
-            }
+            val acts = ArrayList<View>()
+            acts.add(barAction("GitHub", Glyph.EXTERNAL, col(R.color.texto), "Abrir ${app.name} no GitHub") { openUrl(page) })
+            acts.add(barAction("Versões", Glyph.HISTORY, col(R.color.texto), "Versões anteriores de ${app.name}") { showOlderVersions(app) })
+            if (rel != null) acts.add(barAction("Copiar link", Glyph.COPY, col(R.color.texto), "Copiar link do APK de ${app.name}") {
+                copyText("link do APK", rel.publicUrl, "Link copiado")
+            })
+            if (info != null) acts.add(barAction("Desinstalar", Glyph.TRASH, col(R.color.erro), "Desinstalar ${app.name}") { uninstall(app) })
+            val tl = LinearLayout.LayoutParams(match, px(1))
+            tl.topMargin = px(12)
+            box.addView(divider(179), tl)
+            val bar = LinearLayout(this@MainActivity)
+            bar.orientation = LinearLayout.HORIZONTAL
+            acts.forEach { bar.addView(it, LinearLayout.LayoutParams(0, wrap, 1f)) }
+            val bl = LinearLayout.LayoutParams(match, wrap)
+            bl.topMargin = px(4)
+            box.addView(bar, bl)
             return box
         }
 
