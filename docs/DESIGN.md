@@ -16,7 +16,7 @@ Puxa direto do logo da geg-labs: cabeçalho com gradiente verde e padrão orgân
 flutuando por cima do cabeçalho, botões em pílula. Lista de apps (não grade), menu ⋮ no topo.
 
 Decisões tomadas com o dono:
-- **Lista**, um cartão por app.
+- **Lista agrupada** (dez/2026, a pedido do dono; antes era um cartão por app): em *Todos* os apps ficam em grupos por categoria (Atualizações, Com erro, Em dia, Não instalados), cada um com título e divisórias entre as linhas, como no Escolher apps; num filtro, um grupo só, sem título. Sem sombras: superfície plana sobre o fundo (também nos Ajustes).
 - **2ª linha do cartão = só o tamanho do APK** (ex.: `4,2 MB`). Sem build/tag na lista.
   Exceções: baixando (`64% · 2,7 de 4,2 MB` + barra). No erro a linha continua `4,2 MB`, com ⚠ vermelho antes e a seta ⌄ depois.
 - **Detalhes de dev expandem no lugar**: tocar no cartão abre os detalhes; um aberto por vez; seta ⌄/⌃ ao lado do tamanho.
@@ -78,8 +78,9 @@ cartão expansível, menu ⋮). O objetivo foi tirar peso visual de onde não h�
 | Ícone reserva | letra sobre cor aleatória | gradiente da casa + faixas onduladas + inicial | Guia → Ícone de app: o reserva é o ícone da casa |
 | Vazio (busca sem resultado) | texto solto sobre o gradiente | área `primaria_sutil` com a cobrinha discreta | Componente Vazio do guia; o título deixava de ter contraste sobre o verde |
 
-Não mudou (e por quê): o cabeçalho em gradiente (o dono gosta dele); cartões com sombra no claro (é o "flutuar sobre o
-cabeçalho" da direção A); as seções em blocos (4B, descartadas).
+Depois do teste no aparelho: lista agrupada no lugar de um cartão por app; sem sombras (cortavam nas bordas); a tela que
+entra (Ajustes, Escolher apps) é opaca, para o fundo não "chegar depois" na transição; o 1º item não encolhe mais ao rolar.
+Não mudou: o cabeçalho em gradiente (o dono gosta dele).
 Pendências para o guia estão em `docs/PEDIDOS-GEG-DESIGN.md`.
 
 ## Animações específicas da loja

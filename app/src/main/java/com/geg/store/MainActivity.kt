@@ -260,7 +260,7 @@ class MainActivity : Activity() {
         list.setPadding(0, (24 * dp).toInt(), 0, (24 * dp).toInt())
         listView = list
         list.setOnTouchListener { _, ev -> handlePull(ev) }
-        // rolagem: os cartões esmaecem numa faixa de 32 dp no topo da lista e encolhem de leve (1 → 0,97)
+        // rolagem: as linhas esmaecem numa faixa de 32 dp no topo da lista
         list.isVerticalFadingEdgeEnabled = true
         list.setFadingEdgeLength((32 * dp).toInt())
         list.setOnScrollListener(object : AbsListView.OnScrollListener {
@@ -273,13 +273,7 @@ class MainActivity : Activity() {
                     else if (firstVisibleItem > 0) 46f * dp
                     else (24f * dp - first.top).coerceIn(0f, 46f * dp)
                 headerView?.shrink = off
-                for (i in 0 until lv.childCount) {
-                    val c = lv.getChildAt(i)
-                    val out = if (i == 0 && c.top < 0 && c.height > 0) (-c.top / c.height.toFloat()).coerceIn(0f, 1f) else 0f
-                    val sc = 1f - 0.03f * out
-                    c.scaleX = sc
-                    c.scaleY = sc
-                }
+
             }
         })
         val listLp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -839,6 +833,7 @@ class MainActivity : Activity() {
         val old = if (host.childCount > 0) host.getChildAt(host.childCount - 1) else null
         if (old === v) return
         (v.parent as? ViewGroup)?.removeView(v)
+        if (v.background == null && v !== mainRoot) v.setBackgroundColor(getColor(R.color.fundo))
         v.animate().cancel()
         v.alpha = 1f; v.translationX = 0f
         fun keepOnly() {
@@ -892,7 +887,7 @@ class MainActivity : Activity() {
             val g = LinearLayout(this)
             g.orientation = LinearLayout.VERTICAL
             val bg = shape(col(R.color.superficie), 20)
-            if (isDark) bg.setStroke(px(1), 0x0FFFFFFF) else g.elevation = dp
+            if (isDark) bg.setStroke(px(1), 0x0FFFFFFF)   // claro: sem sombra (superfície plana sobre o fundo)
             g.background = bg
             g.layoutParams = LinearLayout.LayoutParams(match, wrap)
             return g
@@ -2191,6 +2186,8 @@ class MainActivity : Activity() {
 
     private inner class Adapter : BaseAdapter() {
         private var shown: List<AppEntry> = emptyList()
+        /** Linhas da lista: título de seção (app = null) ou app com a posição no grupo (0 só, 1 1º, 2 meio, 3 último). */
+        private var rows: List<Triple<AppEntry?, String, Int>> = emptyList()
         private var strip = false      // faixa "Atualizar tudo" no topo
         private var emptyMsg = false   // nenhum app para mostrar (busca sem resultado)
 
@@ -2211,13 +2208,43 @@ class MainActivity : Activity() {
             shown = if (filter == "all") matching.sortedBy { rank(cat(it)) } else matching
             strip = filter == "upd" && shown.isNotEmpty()
             emptyMsg = shown.isEmpty() && apps.isNotEmpty()
+            // em "Todos" os apps ficam agrupados por categoria, cada grupo com título; num filtro, um grupo só (o chip já diz qual)
+            val out = ArrayList<Triple<AppEntry?, String, Int>>()
+            val groups = if (filter == "all") shown.groupBy { cat(it) }.entries.map { it.key to it.value } else listOf(filter to shown)
+            for ((c, list) in groups) {
+                if (list.isEmpty()) continue
+                if (filter == "all") out.add(Triple(null, sectionTitle(c), if (out.isEmpty()) 0 else 1))
+                list.forEachIndexed { i, a -> out.add(Triple(a, "", if (list.size == 1) 0 else if (i == 0) 1 else if (i == list.size - 1) 3 else 2)) }
+            }
+            rows = out
         }
 
-        override fun getCount() = if (emptyMsg) 1 else shown.size + (if (strip) 1 else 0)
+        private fun sectionTitle(c: String) = when (c) {
+            "upd" -> "Atualizações"; "err" -> "Com erro"; "ok" -> "Em dia"; "new" -> "Não instalados"; else -> "Carregando"
+        }
+
+        override fun getCount() = if (emptyMsg) 1 else rows.size + (if (strip) 1 else 0)
         override fun getItem(i: Int): Any? = null
         override fun getItemId(i: Int) = i.toLong()
-        override fun getViewTypeCount() = 3
-        override fun getItemViewType(i: Int) = if (emptyMsg) 2 else if (strip && i == 0) 1 else 0
+        override fun getViewTypeCount() = 4
+        override fun getItemViewType(i: Int) = if (emptyMsg) 2 else if (strip && i == 0) 1 else if (rows[if (strip) i - 1 else i].first == null) 3 else 0
+
+        /** Título de seção (como no Escolher apps). O 1º fica sobre o gradiente do cabeçalho, então é branco. */
+        private fun titleView(t: String, first: Boolean): View {
+            val h = text(t.uppercase(), 12f, if (first) Color.WHITE else col(R.color.texto_2), Fonts.bold)
+            h.letterSpacing = 0.08f
+            h.setPadding(px(28), px(if (first) 2 else 18), px(16), px(8))
+            if (Build.VERSION.SDK_INT >= 28) h.isAccessibilityHeading = true
+            return h
+        }
+
+        /** Fundo da linha conforme a posição no grupo: cantos de 20 só nas pontas. */
+        private fun groupShape(pos: Int, color: Int): GradientDrawable {
+            val r = 20 * dp
+            val top = if (pos == 0 || pos == 1) r else 0f
+            val bottom = if (pos == 0 || pos == 3) r else 0f
+            return GradientDrawable().apply { setColor(color); cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom) }
+        }
 
         private val dp get() = resources.displayMetrics.density
         private fun px(v: Int) = (v * dp).toInt()
@@ -2531,7 +2558,8 @@ class MainActivity : Activity() {
         private fun makeView(i: Int): View {
             if (emptyMsg) return emptyView()
             if (strip && i == 0) return stripView()
-            val app = shown[if (strip) i - 1 else i]
+            val (rowApp, rowTitle, pos) = rows[if (strip) i - 1 else i]
+            val app = rowApp ?: return titleView(rowTitle, pos == 0)
             val st = state(app)
             val rel = releases[app.repo]
             val pr = progress[app.repo]
@@ -2657,23 +2685,17 @@ class MainActivity : Activity() {
                 }
             }
 
-            val bg = shape(col(R.color.superficie), 20)
-            if (isDark) bg.setStroke(px(1), 0x0FFFFFFF)   // escuro: sem sombra, borda branca a 6%
             val row = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 addView(iconView(app, loading)); addView(info); addView(button)
             }
+            // linha de um grupo (sem sombra): o fundo arredonda só nas pontas do grupo; o toque ondula dentro do formato
             val card = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(px(14), px(14), px(14), px(14))
-                background = bg
-                if (!isDark) {
-                    elevation = 4 * dp
-                    if (Build.VERSION.SDK_INT >= 28) {
-                        outlineAmbientShadowColor = 0x000D330D
-                        outlineSpotShadowColor = 0x660D330D
-                    }
-                }
+                if (!loading) background = RippleDrawable(
+                    android.content.res.ColorStateList.valueOf((col(R.color.texto) and 0x00FFFFFF) or 0x14000000),
+                    null, groupShape(pos, Color.BLACK))
                 addView(row)
             }
             var openDetails: View? = null
@@ -2686,9 +2708,18 @@ class MainActivity : Activity() {
                 card.isClickable = true
                 card.setOnClickListener { toggleCard(app.repo) }
             }
+            val box = LinearLayout(this@MainActivity)
+            box.orientation = LinearLayout.VERTICAL
+            box.background = groupShape(pos, col(R.color.superficie))
+            box.addView(card)
+            if (pos == 1 || pos == 2) {   // divisória entre linhas do mesmo grupo, igual ao Escolher apps
+                val dl = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(1))
+                dl.leftMargin = px(16); dl.rightMargin = px(16)
+                box.addView(divider(179), dl)
+            }
             val item = FrameLayout(this@MainActivity)
-            item.setPadding(px(16), px(5), px(16), px(5))
-            item.addView(card)
+            item.setPadding(px(16), 0, px(16), 0)
+            item.addView(box)
             if (!loading) {
                 item.tag = CardRefs(app.repo, card, chev, false, { detailsView(app, rel, err) }, openDetails)
             }
