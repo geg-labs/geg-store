@@ -69,6 +69,7 @@ import android.widget.PopupWindow
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import android.graphics.drawable.InsetDrawable
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -125,6 +126,9 @@ class RateLimitException(val resetAt: Long) : RuntimeException("HTTP 403")
 
 /** Lançada na thread de download quando o usuário toca em Cancelar. */
 class Canceled : Exception()
+
+/** Alvo de toque mínimo (dp) dos botões; a pílula desenhada continua com 36. */
+private const val TOQUE = 48
 
 class MainActivity : Activity() {
 
@@ -2243,7 +2247,8 @@ class MainActivity : Activity() {
             c.orientation = LinearLayout.HORIZONTAL
             c.gravity = Gravity.CENTER
             c.setPadding(px(10), 0, px(12), 0)
-            c.background = RippleDrawable(android.content.res.ColorStateList.valueOf(0x33808080), shape(bg, 999), shape(Color.BLACK, 999))
+            c.background = RippleDrawable(android.content.res.ColorStateList.valueOf((fg and 0x00FFFFFF) or 0x29000000), shape(bg, 999), shape(Color.BLACK, 999))
+            c.isFocusable = true
             c.isClickable = true
             c.setOnClickListener { onClick() }
             c.addView(Glyph(this@MainActivity, glyph, fg), LinearLayout.LayoutParams(px(14), px(14)))
@@ -2401,13 +2406,16 @@ class MainActivity : Activity() {
             } else if (drawable != null) {
                 box.addView(ImageView(this@MainActivity).apply { setImageDrawable(drawable); scaleType = ImageView.ScaleType.FIT_CENTER })
             } else {
-                val hue = ((app.name.hashCode() % 360) + 360) % 360
-                box.background = shape(Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.55f, 0.80f)), 14)
+                // reserva da casa (guia → Ícone de app): gradiente da marca, faixas onduladas e a inicial em branco
+                box.background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(col(R.color.cabecalho_inicio), col(R.color.cabecalho_fim)))
+                box.foreground = AppIconWaves()
                 box.addView(TextView(this@MainActivity).apply {
                     text = app.name.firstOrNull()?.uppercase() ?: "?"
-                    textSize = 22f; typeface = Fonts.bold; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                    textSize = 22f; typeface = Fonts.extra; setTextColor(Color.WHITE); gravity = Gravity.CENTER
                 }, FrameLayout.LayoutParams(-1, -1))
             }
+            box.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             return box
         }
 
@@ -2425,21 +2433,36 @@ class MainActivity : Activity() {
             })
         }
 
-        /** Botão em pílula, sempre com 132 dp; [glyph] < 0 = sem ícone (esqueleto). */
-        private fun actionButton(label: String, glyph: Int, bg: Int, fg: Int, onClick: (() -> Unit)?): View {
+        /**
+         * Botão em pílula, sempre com 132 dp; [glyph] < 0 = sem ícone (esqueleto); [bg] = 0 → sem fundo (Atualizado).
+         * A pílula desenhada tem 36 dp, mas a view ocupa 48 dp de altura para o alvo de toque (guia: mínimo 48).
+         * [desc] vira o nome lido pelo TalkBack (ex.: "Atualizar Finanças").
+         */
+        private fun actionButton(label: String, glyph: Int, bg: Int, fg: Int, onClick: (() -> Unit)?, desc: String? = null): View {
             val b = LinearLayout(this@MainActivity)
             b.orientation = LinearLayout.HORIZONTAL
             b.gravity = Gravity.CENTER
-            val lp = LinearLayout.LayoutParams(px(132), px(36))
+            val lp = LinearLayout.LayoutParams(px(132), px(TOQUE))
             lp.leftMargin = px(10)
             b.layoutParams = lp
-            val base = shape(bg, 999)
+            val folga = px((TOQUE - 36) / 2)
+            val base = InsetDrawable(shape(bg, 999), 0, folga, 0, folga)
             if (onClick != null) {
-                b.background = RippleDrawable(android.content.res.ColorStateList.valueOf(0x33808080), base, shape(Color.BLACK, 999))
+                // toque e foco (teclado/controle) na cor do conteúdo a 16%, como no guia
+                val ripple = android.content.res.ColorStateList.valueOf((fg and 0x00FFFFFF) or 0x29000000)
+                b.background = RippleDrawable(ripple, base, InsetDrawable(shape(Color.BLACK, 999), 0, folga, 0, folga))
                 b.isClickable = true
+                b.isFocusable = true
                 b.setOnClickListener { onClick() }
             } else {
                 b.background = base
+            }
+            b.contentDescription = desc ?: label.ifEmpty { null }
+            b.accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    if (onClick != null) info.className = "android.widget.Button"
+                }
             }
             if (glyph >= 0) {
                 b.addView(Glyph(this@MainActivity, glyph, fg), LinearLayout.LayoutParams(px(16), px(16)))
@@ -2458,12 +2481,12 @@ class MainActivity : Activity() {
             row.orientation = LinearLayout.HORIZONTAL
             row.gravity = Gravity.CENTER_VERTICAL
             row.minimumHeight = px(68)
-            row.setPadding(px(16), px(12), px(12), px(12))
+            row.setPadding(px(16), px(10), px(12), px(10))
             row.background = shape(col(R.color.primaria_suave), 20)
             val label = if (n == 1) "1 atualização disponível" else n.toString() + " atualizações disponíveis"
             row.addView(text(label, 15f, col(R.color.sobre_primaria_suave), Fonts.bold, 2), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            val b = actionButton("Atualizar tudo", Glyph.UPLOAD, col(R.color.primaria), col(R.color.sobre_primaria)) { updateAll() }
-            val blp = LinearLayout.LayoutParams(px(147), px(36))
+            val b = actionButton("Atualizar tudo", Glyph.UPLOAD, col(R.color.primaria), col(R.color.sobre_primaria), { updateAll() })
+            val blp = LinearLayout.LayoutParams(px(147), px(TOQUE))
             blp.leftMargin = px(10)
             b.layoutParams = blp
             row.addView(b)
@@ -2473,23 +2496,30 @@ class MainActivity : Activity() {
             return w
         }
 
+        /** Vazio do guia: área `primaria_sutil`, cobrinha discreta na base, título, frase e uma ação. */
         private fun emptyView(): View {
             val box = LinearLayout(this@MainActivity)
             box.orientation = LinearLayout.VERTICAL
             box.gravity = Gravity.CENTER_HORIZONTAL
-            box.setPadding(px(24), px(40), px(24), px(24))
+            box.setPadding(px(20), px(32), px(20), px(24))
+            box.background = shape(col(R.color.primaria_sutil), 20)
+            box.foreground = EmptyWaves(col(R.color.primaria))
+            box.clipToOutline = true
             val title = if (query.isBlank()) "Nenhum app" else "Nenhum app para “" + query.trim() + "”"
             box.addView(text(title, 16f, col(R.color.texto), Fonts.bold))
             val sub = text("Procure outros repositórios em Escolher apps.", 13f, col(R.color.texto_2), medium, 0)
             sub.gravity = Gravity.CENTER
             sub.setPadding(0, px(4), 0, 0)
             box.addView(sub)
-            val b = actionButton("Escolher apps", Glyph.SEARCH, col(R.color.primaria), col(R.color.sobre_primaria)) { pickApps() }
-            val blp = LinearLayout.LayoutParams(px(132), px(36))
-            blp.topMargin = px(16)
+            val b = actionButton("Escolher apps", Glyph.SEARCH, col(R.color.primaria), col(R.color.sobre_primaria), { pickApps() })
+            val blp = LinearLayout.LayoutParams(px(132), px(TOQUE))
+            blp.topMargin = px(10)
             b.layoutParams = blp
             box.addView(b)
-            return box
+            val w = FrameLayout(this@MainActivity)
+            w.setPadding(px(16), px(5), px(16), px(5))
+            w.addView(box)
+            return w
         }
 
         override fun getView(i: Int, convert: View?, parent: ViewGroup): View {
@@ -2536,7 +2566,8 @@ class MainActivity : Activity() {
                     second.addView(text(line, 13f, col(R.color.sobre_primaria_suave), medium))
                     val cancelAction: () -> Unit = { queue.clear(); canceled.add(app.repo) }
                     val failing = (failStart[app.repo] ?: 0L) > 0L
-                    button = actionButton("Cancelar", Glyph.CLOSE, col(R.color.neutro_tonal), col(R.color.texto), if (failing) null else cancelAction)
+                    button = actionButton("Cancelar", Glyph.CLOSE, col(R.color.neutro_tonal), col(R.color.texto),
+                        if (failing) null else cancelAction, "Cancelar download de ${app.name}")
                 }
                 err != null -> {
                     if (rel != null) second.addView(text(mb(rel.size), 13f, col(R.color.texto_2), medium))
@@ -2550,7 +2581,8 @@ class MainActivity : Activity() {
                         button = actionButton("Buscando…", Glyph.REFRESH, col(R.color.erro_suave), col(R.color.erro), null)
                         spin((button as ViewGroup).getChildAt(0), st0)
                     } else {
-                        button = actionButton("Repetir", Glyph.REFRESH, col(R.color.erro_suave), col(R.color.erro)) { retry(app) }
+                        button = actionButton("Repetir", Glyph.REFRESH, col(R.color.erro_suave), col(R.color.erro),
+                            { retry(app) }, "Repetir ${app.name}")
                     }
                 }
                 loading -> {
@@ -2562,17 +2594,21 @@ class MainActivity : Activity() {
                 st == "install" -> {
                     second.addView(text(mb(rel?.size ?: 0L), 13f, col(R.color.texto_2), medium))
                     addChevron(true)
-                    button = actionButton("Baixar", Glyph.DOWNLOAD, col(R.color.primaria), col(R.color.sobre_primaria)) { download(app) }
+                    // Baixar é tonal: na lista, o verde cheio fica para o que pede atenção (Atualizar)
+                    button = actionButton("Baixar", Glyph.DOWNLOAD, col(R.color.primaria_suave), col(R.color.sobre_primaria_suave),
+                        { download(app) }, "Baixar ${app.name}")
                 }
                 st == "update" -> {
                     second.addView(text(mb(rel?.size ?: 0L), 13f, col(R.color.texto_2), medium))
                     addChevron(true)
-                    button = actionButton("Atualizar", Glyph.UPLOAD, col(R.color.primaria), col(R.color.sobre_primaria)) { download(app) }
+                    button = actionButton("Atualizar", Glyph.UPLOAD, col(R.color.primaria), col(R.color.sobre_primaria),
+                        { download(app) }, "Atualizar ${app.name}")
                 }
                 else -> {
                     second.addView(text(mb(rel?.size ?: 0L), 13f, col(R.color.texto_2), medium))
                     addChevron(true)
-                    button = actionButton("Atualizado", Glyph.CHECK, col(R.color.primaria_suave), col(R.color.sobre_primaria_suave), null)
+                    // estado, não ação: sem pílula, só ✓ + texto discreto na mesma coluna dos botões
+                    button = actionButton("Atualizado", Glyph.CHECK, 0, col(R.color.texto_2), null)
                 }
             }
             val slp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -2659,6 +2695,46 @@ class MainActivity : Activity() {
             return item
         }
     }
+}
+
+/** As duas faixas onduladas brancas do ícone de app (FAIXAS_ICONE do guia, caixa 40 × 40). */
+private class AppIconWaves : Drawable() {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = 6f; color = Color.WHITE }
+    private val a = Path().apply { moveTo(-4f, 12f); cubicTo(4f, 6f, 10f, 18f, 20f, 12f); cubicTo(30f, 6f, 34f, 4f, 44f, 12f) }
+    private val b = Path().apply { moveTo(-4f, 34f); cubicTo(6f, 28f, 14f, 40f, 24f, 33f); cubicTo(34f, 26f, 38f, 28f, 44f, 32f) }
+    override fun draw(c: Canvas) {
+        c.save(); c.clipRect(bounds); c.translate(bounds.left.toFloat(), bounds.top.toFloat())
+        c.scale(bounds.width() / 40f, bounds.height() / 40f)
+        p.alpha = 31; c.drawPath(a, p)   // 12%
+        p.alpha = 26; c.drawPath(b, p)   // 10%
+        c.restore()
+    }
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+    @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
+
+/**
+ * Cobrinha na posição "base" (Vazio do guia): os traços do cabeçalho (caixa 412 × 212) em `primaria`, bem
+ * discretos, ancorados no pé da área e escalados pela largura. Decorativa.
+ */
+private class EmptyWaves(private val color: Int) : Drawable() {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val a = Path().apply { moveTo(-30f, 70f); cubicTo(40f, 20f, 100f, 120f, 180f, 70f); cubicTo(260f, 20f, 320f, 0f, 440f, 70f) }
+    private val c = Path().apply { moveTo(-20f, 176f); cubicTo(40f, 136f, 80f, 206f, 140f, 166f) }
+    override fun draw(cv: Canvas) {
+        val s = bounds.width() / 412f
+        cv.save(); cv.clipRect(bounds); cv.translate(bounds.left.toFloat(), bounds.top.toFloat()); cv.scale(s, s)
+        cv.translate(0f, bounds.height() / s - 212f)
+        val op = 0.09f * 1.7f   // intensidade média × 1,7 (cobrinha fora do gradiente, regra do guia)
+        p.color = color
+        cv.save(); cv.translate(0f, 118f); p.alpha = (op * 1.2f * 255).toInt(); p.strokeWidth = 34f; cv.drawPath(a, p); cv.restore()
+        cv.save(); cv.translate(250f, -40f); p.alpha = (op * 255).toInt(); p.strokeWidth = 30f; cv.drawPath(c, p); cv.restore()
+        cv.restore()
+    }
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+    @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }
 
 /**

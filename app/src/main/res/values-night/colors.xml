@@ -17,6 +17,7 @@
     <color name="interruptor_off">#3A463D</color>
     <color name="contorno">#26302A</color>
     <color name="neutro_tonal">#243028</color>
+    <color name="primaria_sutil">#023802</color>
     <color name="cabecalho_inicio">#3F7F12</color>
     <color name="cabecalho_fim">#05570E</color>
 </resources>

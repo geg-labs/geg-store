@@ -64,6 +64,24 @@ Catálogo de mensagens curtas:
 | Usuário recusou a instalação | `Instalação cancelada` |
 | Outro | `Erro HTTP 500` (ou a classe da exceção) |
 
+## Readequação ao geg-design (dez/2026)
+Ajustes feitos sobre a direção A, sem mudar o que foi decidido com o dono (cabeçalho, chips, um cartão por app,
+cartão expansível, menu ⋮). O objetivo foi tirar peso visual de onde não há ação e alinhar o que faltava ao guia.
+
+| O quê | Antes | Agora | Por quê |
+|---|---|---|---|
+| Baixar | pílula `primaria` | pílula tonal `primaria_suave` | Em *Todos* havia uma coluna de botões verdes iguais; o verde cheio fica para **Atualizar**, o que pede atenção (guia: um primário, o resto tonal) |
+| Atualizado | pílula tonal desativada | ✓ + "Atualizado" em `texto_2`, sem fundo, na mesma coluna | É estado, não ação; a pílula repetida em cada cartão funcionava como selo |
+| Alvo de toque dos botões | 36 dp | 48 dp (a pílula continua com 36) | Acessibilidade (guia: mínimo 48) sem mudar o desenho |
+| Toque e foco | cinza fixo `#808080` a 20% | cor do conteúdo a 16% | Ondulação coerente com cada tom; foco por teclado/controle visível |
+| Leitor de tela | "Atualizar" (sem contexto) | "Atualizar Finanças", papel de botão | Numa lista, o rótulo sozinho não diz qual app |
+| Ícone reserva | letra sobre cor aleatória | gradiente da casa + faixas onduladas + inicial | Guia → Ícone de app: o reserva é o ícone da casa |
+| Vazio (busca sem resultado) | texto solto sobre o gradiente | área `primaria_sutil` com a cobrinha discreta | Componente Vazio do guia; o título deixava de ter contraste sobre o verde |
+
+Não mudou (e por quê): o cabeçalho em gradiente (o dono gosta dele); cartões com sombra no claro (é o "flutuar sobre o
+cabeçalho" da direção A); as seções em blocos (4B, descartadas).
+Pendências para o guia estão em `docs/PEDIDOS-GEG-DESIGN.md`.
+
 ## Animações específicas da loja
 Valores gerais em `movimento.md` do guia. Aqui só a sequência do download:
 
