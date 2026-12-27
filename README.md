@@ -25,10 +25,12 @@ Edite `apps.json` (a loja lê da `main`, sem recompilar):
 ```
 
 ## Regras para seus apps (para "Atualizar" funcionar)
+Guia completo, com o workflow pronto para copiar: **[docs/CONVENCOES-APPS.md](docs/CONVENCOES-APPS.md)**.
+
 - Publique cada build como **GitHub Release** com o `.apk` anexado.
 - A **tag da release = `versionName`** do app (ex.: `build-12`; um `v` na frente é ignorado). Senão, a loja usa a última tag que ela mesma instalou.
 - Assine **sempre com a mesma chave**; o keystore de debug muda a cada CI e o Android recusa a atualização.
-- Repositório privado: menu ⋮ → *Token do GitHub*.
+- Repositório privado: menu ⋮ → *Ajustes* → *GitHub* (token).
 
 Passo de release para outros repos:
 ```yaml
