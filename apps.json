@@ -1,3 +1,4 @@
 [
-  { "name": "GEG Store", "repo": "geg-labs/geg-store", "package": "com.geg.store" }
+  {"name": "GEG Store", "repo": "geg-labs/geg-store", "package": "com.geg.store"},
+  {"name": "Minha Bíblia", "repo": "gabrielescorelguerra/my-bible", "package": "app.minhabiblia", "icon": "https://raw.githubusercontent.com/gabrielescorelguerra/my-bible/HEAD/app/assets/icon.png"}
 ]
